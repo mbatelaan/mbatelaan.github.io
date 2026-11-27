@@ -2,7 +2,8 @@ source "https://rubygems.org"
 ruby RUBY_VERSION
 
 # This will help ensure the proper Jekyll version is running.
-gem "jekyll", "~> 4.3.3"
+gem "jekyll", "~> 4.4"
+# gem "jekyll", "~> 4.3.3"
 # gem "jekyll", "~> 4.2.1"
 # gem "jekyll", "3.4.0"
 
@@ -21,4 +22,6 @@ end
 # Performance-booster for watching directories on Windows
 gem "wdm", "~> 0.1.1", :platforms => [:mingw, :x64_mingw, :mswin]
 
-gem "webrick", "1.7.0"
+# gem "webrick", "1.7.0"
+gem "webrick", "~> 1.8"
+gem "logger"
