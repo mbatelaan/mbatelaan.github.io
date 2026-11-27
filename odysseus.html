@@ -86,6 +86,17 @@ const HERD_SHORE_R = 110;   // running aground within this of the herd is sacril
 const HERD_R = 85;          // lingering within this angers the gods...
 const WRATH_MAX = 150;      // ...for this many frames (~2.5 s)
 
+// Calypso on Ogygia (Gozo): linger near her island and she keeps you for seven years
+const CALYPSO   = proj(14.255, 36.048);
+const CALYPSO_R = 100, LOVE_MAX = 150;   // ~2.5 s of lingering and you're hers
+const HELD_IN = 60, HELD_TEXT = 200, HELD_OUT = 60; // fade out, the years pass, fade back in
+const CALYPSO_COOL = 600;                // after letting you go she leaves you be for a while
+
+// Circe on Aeaea (Monte Circeo): land on her shore and your crew is turned into swine
+const CIRCE     = proj(13.14, 41.31);
+const CIRCE_R = 90;
+const PIG_FRAMES = 900, PIG_SPEED = 1.1, PIG_BOOST = 2.6; // ~15 s as a slow, paddling pig
+
 // the Laestrygonian giants hold Crete: any ship that runs onto its shore is destroyed
 const LAEST     = proj(24.95, 35.30);   // where the giants stand, above Crete's north coast
 const LAEST_NEAR = 110;                 // they raise their weapons when a ship comes this close
@@ -382,6 +393,29 @@ const shipFrames = (function bakeShip() {
   return frames;
 }());
 
+// the ship, or the pig the crew has become
+function drawShip(sx, sy, dir, scale, alpha) {
+  if (pig > 0) drawPig(sx, sy, dir, scale, alpha); else drawBoat(sx, sy, dir, scale, alpha);
+}
+function drawPig(sx, sy, dir, scale, alpha) {
+  scale = scale === undefined ? 1 : scale;
+  g.save();
+  g.globalAlpha = alpha === undefined ? 1 : alpha;
+  g.translate(Math.round(sx), Math.round(sy)); g.scale(scale, scale);
+  const f = Math.cos(dir / SHIP_ANGLES * 2 * Math.PI) >= 0 ? 1 : -1; // faces the way it swims
+  const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(f > 0 ? x * 2 : -(x + w) * 2, y * 2, w * 2, h * 2); };
+  const P = '#f2a0a8', PD = '#d07880', PL = '#ffc8cc';
+  const kick = (frame >> 3) % 2;
+  r(-6, 1 + kick, 2, 2, PD); r(3, 1 + (1 - kick), 2, 2, PD);   // paddling legs, under water
+  r(-7, -4, 12, 5, P); r(-6, -5, 10, 1, P); r(-6, -4, 8, 1, PL); // body
+  r(-8, -4, 1, 1, PD); r(-9, -5, 1, 1, PD);                    // curly tail
+  r(4, -7, 5, 5, P); r(5, -8, 2, 1, PD); r(7, -8, 1, 2, PD);   // head and ears
+  r(9, -5, 2, 2, PD); r(10, -5, 1, 1, '#a04850'); r(10, -4, 1, 1, '#a04850'); // snout
+  r(7, -6, 1, 1, '#1a1010');                                   // eye
+  g.fillStyle = 'rgba(225, 240, 240, 0.6)';                    // the waterline it paddles in
+  g.fillRect(-18, 1, 36, 2); g.fillRect((frame >> 2) % 2 ? 18 : 20, -2, 4, 2);
+  g.restore();
+}
 function drawBoat(sx, sy, dir, scale, alpha) {
   scale = scale === undefined ? 1 : scale;
   const f = shipFrames[dir], P = SHIP_P * scale;
@@ -412,6 +446,8 @@ let rock = null; const splashes = [];
 const cic = CICONES.map((p, i) => ({ x: p[0], y: p[1], cool: 40 + i * 35, wind: 0 }));
 const spears = [];
 let wrath = 0; // how angry the gods are over the cattle, 0..WRATH_MAX
+let love = 0, held = null, calypsoCool = 0, years = 0; // Calypso
+let pig = 0; const puffs = [];                          // Circe: frames left as a pig; magic sparkles
 const SPEED = 1.8, SPEED_BOOST = 6.0;
 
 function clampCam() {
@@ -430,6 +466,7 @@ function reset() {
   storm = null; stormFx = 0; flash = 0; camHold = 0; enchant = 0; lured = false;
   wake.length = 0; debris.length = 0; splashes.length = 0;
   rock = null; cyc.cool = 120; cyc.wind = 0; boatVX = boatVY = 0;
+  love = 0; held = null; calypsoCool = 0; years = 0; pig = 0; puffs.length = 0;
   spears.length = 0; cic.forEach((c, i) => { c.cool = 40 + i * 35; c.wind = 0; }); wrath = 0;
   pan.x = boat.x - W / 2; pan.y = boat.y - H / 2; clampCam();
   mx = W / 2; my = H / 2;
@@ -555,14 +592,24 @@ function updateCicones() {
 
 function voyageTime() {
   const s = Math.round((performance.now() - startTime) / 1000);
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const t = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  return years ? years + ' years and ' + t : t;
 }
 
 /* ── update ── */
 function update() {
   frame++;
+  for (const q of puffs) q.t++;
+  while (puffs.length && puffs[0].t > 40) puffs.shift();
+  if (held) {
+    // on Ogygia: the world stands still while the years go by
+    held.t++;
+    if (held.t === HELD_IN) years += 7;
+    if (held.t >= HELD_IN + HELD_TEXT + HELD_OUT) { held = null; calypsoCool = CALYPSO_COOL; love = 0; }
+    return;
+  }
   if (state === 'sail') {
-    let spd = boosted ? SPEED_BOOST : SPEED;
+    let spd = pig ? (boosted ? PIG_BOOST : PIG_SPEED) : (boosted ? SPEED_BOOST : SPEED);
     let sx = 0, sy = 0;
     if (storm) {
       // the gale takes the helm: the ship is tossed about and spun round
@@ -582,8 +629,19 @@ function update() {
     if ((sx || sy) && !storm)
       boatTargetDir = ((Math.round(Math.atan2(sy, sx) / (2 * Math.PI) * SHIP_ANGLES) % SHIP_ANGLES) + SHIP_ANGLES) % SHIP_ANGLES;
     const [cx, cy] = current(boat.x, boat.y);
-    const [qx, qy] = sirenPull(boat.x, boat.y);
+    let [qx, qy] = sirenPull(boat.x, boat.y);
+    // Calypso draws the ship gently towards her island as she falls for you
+    const dC = dist(boat.x, boat.y, CALYPSO);
+    if (love > 0 && !storm && dC > 1) {
+      const p = 1.2 * (love / LOVE_MAX) ** 2;
+      qx += (CALYPSO[0] - boat.x) / dC * p; qy += (CALYPSO[1] - boat.y) / dC * p;
+    }
     let nx = boat.x + sx + cx + qx, ny = boat.y + sy + cy + qy;
+    // touching Circe's shore: the crew turns to swine
+    if (!storm && isLand(nx, ny) && dist(nx, ny, CIRCE) < CIRCE_R) {
+      if (!pig) for (let i = 0; i < 24; i++) puffs.push({ x: boat.x, y: boat.y - 10, a: Math.random() * 6.3, v: 0.5 + Math.random() * 1.5, t: 0 });
+      pig = PIG_FRAMES;
+    }
     // running onto the Laestrygonians' shore
     const beached = !storm && laestRing && isLand(nx, ny) && inRing(laestRing, nx, ny);
     // ...or onto the shore where Helios' cattle graze
@@ -631,6 +689,11 @@ function update() {
       storm = { t: 0 }; stormDX = -1; flash = 8;
     }
     if (!storm) wrath = dist(boat.x, boat.y, HERD) < HERD_R ? wrath + 1 : Math.max(0, wrath - 2);
+    if (calypsoCool > 0) calypsoCool--;
+    else if (!storm) love = dC < CALYPSO_R ? love + 1 : Math.max(0, love - 2);
+    if (love >= LOVE_MAX) { held = { t: 0 }; love = 0; wake.length = 0; }
+    if (pig > 0 && --pig === 0)  // the spell wears off
+      for (let i = 0; i < 24; i++) puffs.push({ x: boat.x, y: boat.y - 10, a: Math.random() * 6.3, v: 0.5 + Math.random() * 1.5, t: 0 });
     const inRocks = !storm && Math.abs(boat.y - ROCKS_Y) < ROCKS_HW && boat.x < ROCKS_X1 + 4;
     if (sacrilege || wrath >= WRATH_MAX) {
       state = 'smash'; flash = 10;
@@ -939,6 +1002,80 @@ function drawBolt() {
   }
 }
 
+// Calypso's island: a cave in the hillside, cypresses and vines, and the nymph herself, beckoning
+function drawCalypso(cx, cy) {
+  const r = pix(g, cx, cy);
+  r(-10, -6, 7, 6, '#7a776c'); r(-9, -7, 5, 1, '#8c897f');      // rock with the cave
+  r(-8, -4, 3, 4, '#1a1612');
+  r(-11, -2, 1, 2, '#3e6a2a'); r(-4, -6, 1, 2, '#3e6a2a'); r(-10, -7, 1, 1, '#7a3a8a'); // vines, grapes
+  for (const [tx, h] of [[5, 9], [8, 7]]) { r(tx, -h, 2, h - 1, '#2e4e22'); r(tx, -1, 2, 1, '#4a3420'); } // cypresses
+  const wave = ((frame >> 4) % 2) && love > 0;
+  r(-3, 0, 6, 1, 'rgba(0,0,0,0.22)');
+  r(-2, -6, 4, 6, '#e8eef4'); r(-2, -3, 4, 1, '#6a9ad0');        // white robe, blue sash
+  r(-1, -9, 2, 3, SKIN); r(-2, -10, 4, 1, '#3a2418'); r(-2, -9, 1, 4, '#3a2418'); // face, long hair
+  r(1, -9 + (wave ? -2 : 0), 1, 3, SKIN);                        // beckoning arm
+  r(-3, -5, 1, 3, SKIN);
+}
+function drawHearts(cx, cy) {
+  const k = love / LOVE_MAX;
+  for (let i = 0; i < 6; i++) {
+    const ph = ((frame * 0.5 + i * 27) % 160) / 160, a = Math.sin(ph * Math.PI);
+    let x, y;
+    if (k > 0 && i % 2 === 0 && state === 'sail') {
+      const bx = boat.x - pan.x, by = boat.y - pan.y - 20;
+      x = cx + (bx - cx) * ph; y = cy - 20 + (by - cy + 20) * ph + Math.sin(ph * 10 + i) * 4;
+    } else {
+      x = cx + Math.sin(i * 2.1 + ph * 4) * 14; y = cy - 22 - ph * 26;
+    }
+    const al = (k > 0 ? Math.min(1, 0.4 + k) : 0.6) * a;
+    x = Math.round(x); y = Math.round(y);
+    g.fillStyle = 'rgba(232, 80, 110, ' + al.toFixed(2) + ')';
+    g.fillRect(x - 3, y, 2, 2); g.fillRect(x + 1, y, 2, 2); g.fillRect(x - 3, y + 2, 6, 2); g.fillRect(x - 1, y + 4, 2, 2);
+  }
+}
+// the seven lost years, shown in the dark
+function drawHeld() {
+  if (!held) return;
+  const t = held.t, a = t < HELD_IN ? t / HELD_IN : t < HELD_IN + HELD_TEXT ? 1 : 1 - (t - HELD_IN - HELD_TEXT) / HELD_OUT;
+  g.fillStyle = 'rgba(8, 10, 18, ' + (0.96 * a).toFixed(3) + ')';
+  g.fillRect(0, 0, W, H);
+  if (t >= HELD_IN && t < HELD_IN + HELD_TEXT) {
+    const ta = Math.min(1, (t - HELD_IN) / 30, (HELD_IN + HELD_TEXT - t) / 30);
+    g.font = 'bold 20px Inconsolata, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(255, 255, 221, ' + ta.toFixed(2) + ')';
+    g.fillText('Seven years pass on Ogygia...', W / 2, H / 2 - 12);
+    g.font = '15px Inconsolata, monospace';
+    g.fillText('until the gods make Calypso let you go.', W / 2, H / 2 + 14);
+  }
+}
+
+// Circe's hall on Aeaea: a stone house, the witch with her glowing wand, and a pen of former sailors
+function drawCirce(cx, cy) {
+  const r = pix(g, cx, cy);
+  r(-14, -8, 10, 8, '#d8d0b8'); r(-15, -10, 12, 2, '#7a3a7a'); r(-14, -11, 10, 1, '#7a3a7a'); // hall
+  r(-10, -5, 2, 5, '#3a2a1a'); r(-13, -6, 1, 1, '#3a2a1a'); r(-6, -6, 1, 1, '#3a2a1a');
+  r(-3, 0, 6, 1, 'rgba(0,0,0,0.22)');
+  r(-2, -6, 4, 6, '#8a3a9a'); r(-2, -6, 4, 1, '#b05ac0');        // purple robe
+  r(-1, -9, 2, 3, SKIN); r(-2, -10, 4, 2, '#e8c050'); r(-2, -8, 1, 3, '#e8c050'); // golden hair
+  r(2, -7, 1, 2, SKIN); r(3, -11, 1, 6, '#5a3a1a');              // arm and wand
+  const glow = (frame >> 3) % 3;
+  r(3 - (glow ? 1 : 0), -12 - (glow ? 1 : 0), glow ? 3 : 1, glow ? 3 : 1, glow === 2 ? '#e8b0ff' : '#ffffff');
+  r(5, -3, 12, 1, '#6a4a28'); r(5, -3, 1, 3, '#6a4a28'); r(16, -3, 1, 3, '#6a4a28'); // pen
+  for (const [px0, fl] of [[8, 1], [13, -1]]) {
+    const b = (frame >> 4) % 2 && fl > 0 ? 1 : 0;
+    r(px0 - 2, -2 - b, 4, 2, '#f2a0a8'); r(px0 + (fl > 0 ? 2 : -3), -3 - b, 1, 2, '#f2a0a8'); r(px0 + (fl > 0 ? 3 : -4), -2 - b, 1, 1, '#d07880');
+    r(px0 - 2, 0, 1, 1, '#d07880'); r(px0 + 1, 0, 1, 1, '#d07880');
+  }
+}
+function drawPuffs() {
+  const px = Math.round(pan.x), py = Math.round(pan.y);
+  for (const q of puffs) {
+    const d = q.v * q.t, a = 1 - q.t / 40;
+    g.fillStyle = (q.t + Math.round(q.a * 10)) % 3 ? 'rgba(220, 160, 255, ' + a.toFixed(2) + ')' : 'rgba(255, 255, 255, ' + a.toFixed(2) + ')';
+    g.fillRect(Math.round(q.x + Math.cos(q.a) * d) - px, Math.round(q.y + Math.sin(q.a) * d * 0.7 - q.t * 0.3) - py, 2, 2);
+  }
+}
+
 // two Laestrygonian giants among the bones of earlier visitors;
 // they turn to watch the ship and raise club and spear when it comes near
 function drawSkull(r, x, y) {
@@ -1103,20 +1240,23 @@ function draw() {
   drawSirens(six, siy);
   drawLaest(Math.round(LAEST[0]) - px, Math.round(LAEST[1]) - py);
   drawWanderingRocks();
+  const cax = Math.round(CALYPSO[0]) - px, cay = Math.round(CALYPSO[1]) - py;
+  drawCalypso(cax, cay);
+  drawCirce(Math.round(CIRCE[0]) - px, Math.round(CIRCE[1]) - py);
   drawHerd(Math.round(HERD[0]) - px, Math.round(HERD[1]) - py);
   for (const c of cic) drawCicon(c, px, py);
 
   if (state === 'sail' || state === 'home') {
-    drawBoat(boat.x - px, boat.y - py, boatDir);
+    if (!held || held.t < HELD_IN) drawShip(boat.x - px, boat.y - py, boatDir);
   } else if (state === 'whirl') {
     const k = Math.min(1, anim.t / 100);
     if (k < 1) {
       const r = anim.r0 * (1 - k), a = anim.a0 - k * 12;
-      drawBoat(CHARYBDIS[0] + Math.cos(a) * r - px, CHARYBDIS[1] + Math.sin(a) * r - py,
+      drawShip(CHARYBDIS[0] + Math.cos(a) * r - px, CHARYBDIS[1] + Math.sin(a) * r - py,
                boatDir, 1 - 0.95 * k, 1 - k * k);
     }
   } else if (state === 'smash' && anim.t < 12) {
-    drawBoat(anim.x - px + (Math.random() - 0.5) * 2, anim.y - py, boatDir); // shudder
+    drawShip(anim.x - px + (Math.random() - 0.5) * 2, anim.y - py, boatDir); // shudder
   }
 
   for (const p of debris) {
@@ -1130,9 +1270,12 @@ function draw() {
   drawSplashes();
   drawThrownRock();
   drawSpears();
+  drawHearts(cax, cay);
+  drawPuffs();
   drawBolt();
   drawNotes(six, siy);
   drawStorm();
+  drawHeld();
 }
 
 function loop() { update(); draw(); requestAnimationFrame(loop); }
