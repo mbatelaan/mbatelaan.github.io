@@ -75,6 +75,17 @@ const SIREN_R = 150;      // within this the song starts to take hold
 const ENCHANT_MAX = 180;  // frames of lingering (~3 s) before the ship is lured in for good
 const LURE_SPEED = 2.2;
 
+// the Cicones of Ismarus, on the Thracian shore: warriors who hurl spears at passing ships
+const CICONES = [proj(25.34, 40.975), proj(25.55, 40.905), proj(25.76, 40.885)];
+const CIC_RANGE = 230, SPEAR_HIT_R = 11;
+
+// the cattle of Helios graze on Thrinacia (Sicily's east coast): touch that shore, or
+// linger by the herd, and Zeus strikes the ship with a thunderbolt
+const HERD      = proj(14.60, 37.63); 
+const HERD_SHORE_R = 110;   // running aground within this of the herd is sacrilege
+const HERD_R = 85;          // lingering within this angers the gods...
+const WRATH_MAX = 150;      // ...for this many frames (~2.5 s)
+
 // the Laestrygonian giants hold Crete: any ship that runs onto its shore is destroyed
 const LAEST     = proj(24.95, 35.30);   // where the giants stand, above Crete's north coast
 const LAEST_NEAR = 110;                 // they raise their weapons when a ship comes this close
@@ -82,9 +93,17 @@ const LAEST_NEAR = 110;                 // they raise their weapons when a ship 
 const WHIRL_PULL_R = 110, WHIRL_KILL_R = 16, WHIRL_PULL_MAX = 9;
 const SCYLLA_WARN_R = 78, SCYLLA_STRIKE_R = 34;
 const HOME_R = 45;
-// arriving at Ithaca before passing the strait raises a storm that blows the
-// ship back west, triggered well before the islets around Ithaca
-const STORM_R = 250, STORM_END_R = 750, STORM_SPEED = 8.5;
+// arriving at Ithaca before passing the strait raises a storm: the world goes dark and
+// when it clears the ship is off Aeolus' islands, north of Sicily, with only the strait home
+const STORM_R = 250;
+const STORM_DARK = 100, STORM_CLEAR = 70; // frames to black out, frames to clear again
+const AEOLIA    = proj(14.6, 38.7);       // where the storm leaves the ship
+
+// the Wandering Rocks close the gap between Sicily's west tip and the edge of the map,
+// so the only way back from the north is the strait
+const ROCKS_Y = proj(12, 37.70)[1];
+const ROCKS_HW = 20;                      // half-width of the deadly band
+let ROCKS_X1 = 0;                         // where the band meets Sicily (found from the mask)
 
 const SEA = '#2c5a7a';
 const dist = (ax, ay, b) => Math.hypot(ax - b[0], ay - b[1]);
@@ -390,6 +409,9 @@ let scyllaE = 0; // how far Scylla's heads have risen, 0..1
 let boatVX = 0, boatVY = 0; // last frame's movement, for the Cyclops to aim ahead
 const cyc = { cool: 120, wind: 0 }; // frames until next throw; wind-up progress
 let rock = null; const splashes = [];
+const cic = CICONES.map((p, i) => ({ x: p[0], y: p[1], cool: 40 + i * 35, wind: 0 }));
+const spears = [];
+let wrath = 0; // how angry the gods are over the cattle, 0..WRATH_MAX
 const SPEED = 1.8, SPEED_BOOST = 6.0;
 
 function clampCam() {
@@ -408,6 +430,7 @@ function reset() {
   storm = null; stormFx = 0; flash = 0; camHold = 0; enchant = 0; lured = false;
   wake.length = 0; debris.length = 0; splashes.length = 0;
   rock = null; cyc.cool = 120; cyc.wind = 0; boatVX = boatVY = 0;
+  spears.length = 0; cic.forEach((c, i) => { c.cool = 40 + i * 35; c.wind = 0; }); wrath = 0;
   pan.x = boat.x - W / 2; pan.y = boat.y - H / 2; clampCam();
   mx = W / 2; my = H / 2;
   endEl.hidden = true;
@@ -489,6 +512,47 @@ function updateCyclops() {
   } else if (!rock && inRange && --cyc.cool <= 0) cyc.wind = 1;
 }
 
+// camera position framing the ship and the strait together, never letting the ship leave the screen
+function stormFrame() {
+  const m = Math.min(120, W * 0.2, H * 0.2);
+  let tx = (boat.x + GATE_MID[0]) / 2 - W / 2, ty = (boat.y + GATE_MID[1]) / 2 - H / 2;
+  tx = Math.min(Math.max(tx, boat.x - (W - m)), boat.x - m);
+  ty = Math.min(Math.max(ty, boat.y - (H - m)), boat.y - m);
+  return [tx, ty];
+}
+
+/* The Cicones: each warrior on the shore winds up and throws a spear at where the
+   ship is heading, quicker and flatter than the Cyclops' boulders. */
+const SPEAR_WIND = 24;
+function updateCicones() {
+  for (let i = spears.length - 1; i >= 0; i--) {
+    const sp = spears[i];
+    if (++sp.t < sp.T) continue;
+    splashes.push({ x: sp.tx, y: sp.ty, t: 14 }); // a small splash
+    if (state === 'sail' && dist(boat.x, boat.y, [sp.tx, sp.ty]) < SPEAR_HIT_R) {
+      state = 'smash';
+      anim = { t: 11, x: boat.x, y: boat.y, cause: 'cicones' };
+    }
+    spears.splice(i, 1);
+  }
+  for (const c of cic) {
+    const d = dist(boat.x, boat.y, [c.x, c.y]);
+    const inRange = state === 'sail' && !storm && d < CIC_RANGE;
+    if (c.wind > 0) {
+      if (++c.wind > SPEAR_WIND) {
+        c.wind = 0; c.cool = 70 + Math.random() * 80;
+        if (!inRange) continue;
+        const T = Math.round(22 + d * 0.09), lead = 0.8;
+        spears.push({
+          x0: c.x, y0: c.y - 22, t: 0, T, peak: 14 + d * 0.12,
+          tx: boat.x + boatVX * T * lead + (Math.random() - 0.5) * 16,
+          ty: boat.y + boatVY * T * lead + (Math.random() - 0.5) * 16,
+        });
+      }
+    } else if (inRange && --c.cool <= 0) c.wind = 1;
+  }
+}
+
 function voyageTime() {
   const s = Math.round((performance.now() - startTime) / 1000);
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -501,11 +565,9 @@ function update() {
     let spd = boosted ? SPEED_BOOST : SPEED;
     let sx = 0, sy = 0;
     if (storm) {
-      // the gale takes the helm, tossing the ship from side to side
-      const wob = Math.sin(storm.t * 0.12) * 0.6;
-      sx = storm.dx * STORM_SPEED - storm.dy * wob;
-      sy = storm.dy * STORM_SPEED + storm.dx * wob;
-      spd = STORM_SPEED;
+      // the gale takes the helm: the ship is tossed about and spun round
+      sx = Math.sin(storm.t * 0.13) * 0.9; sy = Math.cos(storm.t * 0.09) * 0.6;
+      if (frame % 4 === 0) boatDir = (boatDir + 1) % SHIP_ANGLES;
     } else if (lured) {
       // spellbound: the ship steers itself onto the Sirens' rocks
       const d = Math.max(1, dist(boat.x, boat.y, SIRENS));
@@ -517,13 +579,15 @@ function update() {
         sx = Math.cos(a) * spd; sy = Math.sin(a) * spd;
       }
     }
-    if (sx || sy)
+    if ((sx || sy) && !storm)
       boatTargetDir = ((Math.round(Math.atan2(sy, sx) / (2 * Math.PI) * SHIP_ANGLES) % SHIP_ANGLES) + SHIP_ANGLES) % SHIP_ANGLES;
     const [cx, cy] = current(boat.x, boat.y);
     const [qx, qy] = sirenPull(boat.x, boat.y);
     let nx = boat.x + sx + cx + qx, ny = boat.y + sy + cy + qy;
     // running onto the Laestrygonians' shore
     const beached = !storm && laestRing && isLand(nx, ny) && inRing(laestRing, nx, ny);
+    // ...or onto the shore where Helios' cattle graze
+    const sacrilege = !storm && isLand(nx, ny) && dist(nx, ny, HERD) < HERD_SHORE_R;
     if (storm) {
       // the gale moves the ship in small sub-steps, so it can't hop over thin spits of land,
       // and scrapes it along any coast rather than letting it stick
@@ -552,14 +616,29 @@ function update() {
     }
     if (storm) {
       storm.t++;
-      if ((storm.t > 60 && dH > STORM_END_R) || storm.t > 360) { storm = null; camHold = 120; }
-      else if (Math.random() < 0.012) flash = 8;
+      if (storm.t === STORM_DARK) {
+        // in the pitch dark, the winds carry the ship off to Aeolia
+        let [ax, ay] = AEOLIA;
+        for (let r = 0; isLand(ax, ay) && r < 200; r += 4) { ax = AEOLIA[0] + r; ay = AEOLIA[1] - r; }
+        boat.x = ax; boat.y = ay; boatVX = boatVY = 0; wake.length = 0;
+        boatDir = boatTargetDir = Math.round(SHIP_ANGLES / 8); // facing south-east, towards the strait
+        const [tx, ty] = stormFrame(); pan.x = tx; pan.y = ty;
+        mx = boat.x - pan.x; my = boat.y - pan.y; // so the ship doesn't sail off before you grab the helm
+      }
+      if (storm.t >= STORM_DARK + STORM_CLEAR) { storm = null; camHold = 90; }
+      else if (Math.random() < 0.02) flash = 8;
     } else if (!passed && dH < STORM_R) {
-      const gx = GATE_MID[0] - boat.x, gy = GATE_MID[1] - boat.y, gl = Math.hypot(gx, gy);
-      storm = { t: 0, dx: gx / gl, dy: gy / gl };
-      stormDX = storm.dx; flash = 8;
+      storm = { t: 0 }; stormDX = -1; flash = 8;
     }
-    if (beached) {
+    if (!storm) wrath = dist(boat.x, boat.y, HERD) < HERD_R ? wrath + 1 : Math.max(0, wrath - 2);
+    const inRocks = !storm && Math.abs(boat.y - ROCKS_Y) < ROCKS_HW && boat.x < ROCKS_X1 + 4;
+    if (sacrilege || wrath >= WRATH_MAX) {
+      state = 'smash'; flash = 10;
+      anim = { t: 0, x: boat.x, y: boat.y, cause: 'zeus', seed: Math.random() * 1000 };
+    } else if (inRocks) {
+      state = 'smash';
+      anim = { t: 0, x: boat.x, y: boat.y, cause: 'rocks' };
+    } else if (beached) {
       state = 'smash';
       anim = { t: 0, x: boat.x, y: boat.y, cause: 'laest' };
     } else if (lured && (dSi < 20 || blocked)) {
@@ -580,14 +659,12 @@ function update() {
       const diff = (boatTargetDir - boatDir + SHIP_ANGLES) % SHIP_ANGLES;
       boatDir = (boatDir + (diff <= SHIP_ANGLES / 2 ? 1 : SHIP_ANGLES - 1)) % SHIP_ANGLES;
     }
-    if (storm || camHold > 0) {
-      // during the storm, swing the view west to show the strait the ship is being blown towards,
-      // framing ship and strait together but never letting the ship leave the screen
-      if (!storm) camHold--;
-      const m = Math.min(120, W * 0.2, H * 0.2);
-      let tx = (boat.x + GATE_MID[0]) / 2 - W / 2, ty = (boat.y + GATE_MID[1]) / 2 - H / 2;
-      tx = Math.min(Math.max(tx, boat.x - (W - m)), boat.x - m);
-      ty = Math.min(Math.max(ty, boat.y - (H - m)), boat.y - m);
+    if (storm) {
+      // the camera stays put while the storm rages (it jumps to Aeolia in the dark)
+    } else if (camHold > 0) {
+      // after the storm, hold the view on the ship and the strait it has to pass
+      camHold--;
+      const [tx, ty] = stormFrame();
       pan.x += (tx - pan.x) * 0.05; pan.y += (ty - pan.y) * 0.05;
     } else {
       // edge-scroll camera: starts panning once the ship leaves the middle of the screen
@@ -611,6 +688,12 @@ function update() {
       if (anim.t === 120) {
         if (anim.cause === 'sirens') showEnd('Lured onto the rocks',
           'The Sirens sang so sweetly that you steered straight onto their rocks. Next time, stop your ears with wax.');
+        else if (anim.cause === 'zeus') showEnd('Struck down by Zeus',
+          'Those were the cattle of Helios. The Sun complained to Zeus, and Zeus answered with a thunderbolt.');
+        else if (anim.cause === 'cicones') showEnd('Speared by the Cicones',
+          'The Cicones of Ismarus remembered your last visit. Their spears found the ship before you found open sea.');
+        else if (anim.cause === 'rocks') showEnd('Crushed by the Wandering Rocks',
+          'Not even the doves get through the Wandering Rocks; only the Argo ever made it. Circe did say to take your chances with Scylla.');
         else if (anim.cause === 'laest') showEnd('Eaten by the Laestrygonians',
           'The giants of Crete hurled boulders from the cliffs and speared your crew like fish. Not a good place to land.');
         else if (anim.cause === 'cyclops') showEnd('Crushed by the Cyclops',
@@ -633,6 +716,8 @@ function update() {
   if (state !== 'sail') enchant = Math.max(0, enchant - 2);
 
   updateCyclops();
+  updateCicones();
+  if (state !== 'sail') wrath = Math.max(0, wrath - 2);
   for (const s of splashes) s.t++;
   while (splashes.length && splashes[0].t > 32) splashes.shift();
 
@@ -757,6 +842,103 @@ function drawSplashes() {
   }
 }
 
+// a Ciconian warrior: crested helmet, round shield, spear drawn back while winding up
+function drawCicon(c, px, py) {
+  const r = pix(g, Math.round(c.x) - px, Math.round(c.y) - py);
+  const aim = c.wind > 0, left = boat.x < c.x;
+  const f = left ? -1 : 1; // facing
+  r(-4, 0, 8, 1, 'rgba(0,0,0,0.25)');
+  r(-2, -4, 1, 4, SKIN_D); r(1, -4, 1, 4, SKIN_D);           // legs
+  r(-2, -7, 4, 3, '#8a2a1e');                                // tunic
+  r(-2, -10, 4, 3, '#b08a3a');                               // bronze breastplate
+  r(-1, -13, 3, 3, SKIN);                                    // head
+  r(-2, -14, 4, 2, '#b08a3a'); r(-1, -16, 2, 2, '#c43a2a');  // helmet and crest
+  r(left ? 1 : -2, -12, 1, 1, '#111');                       // eye
+  r(-f * 4 - 1, -10, 3, 4, '#6a3a1a'); r(-f * 4, -9, 1, 2, '#b08a3a'); // shield on the back arm
+  if (!aim) { r(f * 2, -14, 1, 14, '#8a6a40'); r(f * 2, -16, 1, 2, '#b8bcc0'); }  // spear upright
+  else {                                                     // spear drawn back overhead
+    const k = Math.min(1, c.wind / SPEAR_WIND);
+    r(f * 2 - f * Math.round(3 * k), -15, 1, 3, SKIN);
+    for (let j = -4; j < 6; j++) r(f * j - f * Math.round(3 * k), -16, 1, 1, '#8a6a40');
+    r(f * 6 - f * Math.round(3 * k), -16, 1, 1, '#b8bcc0');
+  }
+}
+function drawSpears() {
+  const px = Math.round(pan.x), py = Math.round(pan.y);
+  for (const sp of spears) {
+    const k = sp.t / sp.T, k2 = Math.min(1, (sp.t + 1) / sp.T);
+    const pos = q => [sp.x0 + (sp.tx - sp.x0) * q, sp.y0 + (sp.ty - sp.y0) * q - sp.peak * 4 * q * (1 - q)];
+    const [x, y] = pos(k), [x2, y2] = pos(k2);
+    let dx = x2 - x, dy = y2 - y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    // shadow on the water, then the spear itself
+    const gx = sp.x0 + (sp.tx - sp.x0) * k, gy = sp.y0 + 22 + (sp.ty - sp.y0 - 22) * k; // from the warrior's feet
+    g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(Math.round(gx) - px - 3, Math.round(gy) - py, 6, 2);
+    for (let j = -8; j <= 8; j += 2) {
+      g.fillStyle = j > 5 ? '#d0d4d8' : '#8a6a40';
+      g.fillRect(Math.round(x + dx * j) - px - 1, Math.round(y + dy * j) - py - 1, 2, 2);
+    }
+  }
+}
+
+// Helios' cattle: red-gold cows with gilded horns, grazing; they look up as the gods grow angry,
+// and a thundercloud gathers over the herd
+const COWS = [[-12, -5, 0], [5, -8, 1], [13, 2, 0], [-3, 5, 1], [-19, 6, 1]];
+function drawHerd(hx, hy) {
+  const k = wrath / WRATH_MAX;
+  for (const [ox, oy, flip] of COWS) {
+    const r = pix(g, hx + ox * 2, hy + oy * 2), f = flip ? -1 : 1;
+    const graze = k < 0.2 && ((frame >> 5) + ox) % 3 !== 0;
+    const hb = f > 0 ? 4 : -7;                                 // head side
+    r(-4, 0, 9, 1, 'rgba(0,0,0,0.22)');
+    for (const lx of [-4, -3, 2, 3]) r(lx, -2, 1, 2, '#5a2e14'); // legs
+    r(-4, -6, 8, 4, '#b8662a'); r(-1, -6, 3, 2, '#ecdcbc'); r(-4, -3, 8, 1, '#9a5220'); // body
+    r(f > 0 ? -5 : 4, -6, 1, 3, '#7a4018');                    // tail
+    const hy2 = graze ? -4 : -8;
+    r(hb, hy2, 3, 3, '#a85a22'); r(hb + (f > 0 ? 2 : 0), hy2 + 2, 1, 1, '#e0a080'); // head, muzzle
+    r(hb + (f > 0 ? 1 : 1), hy2 + 1, 1, 1, '#1a1008');         // eye
+    r(hb - 1, hy2 - 1, 1, 1, '#ffd84a'); r(hb + 3, hy2 - 1, 1, 1, '#ffd84a'); // golden horns
+  }
+  if (k > 0.05) { // the gathering thundercloud
+    const a = Math.min(1, k * 1.4), cy = hy - 64;
+    const puffs = [[-30, 2, 9], [-14, -4, 12], [4, -6, 13], [22, -2, 11], [36, 3, 8], [-2, 4, 12], [16, 5, 10]];
+    for (const [dark, col] of [[1, 'rgba(28, 30, 40, '], [0, 'rgba(62, 66, 82, ']]) {
+      g.fillStyle = col + (0.9 * a).toFixed(2) + ')';
+      for (const [px0, py0, rr] of puffs) {
+        const R = Math.round(rr * (0.6 + 0.6 * k)) - (dark ? 0 : 3);
+        for (let yy = -R; yy <= R; yy += 2) {
+          const w = Math.round(Math.sqrt(R * R - yy * yy) / 2) * 2;
+          g.fillRect(hx + Math.round(px0 * (0.6 + 0.5 * k)) - w, cy + py0 + yy + (dark ? 2 : 0), w * 2, 2);
+        }
+      }
+    }
+    if (k > 0.5) { // rain and the odd flicker
+      g.fillStyle = 'rgba(180, 195, 220, ' + (0.6 * a).toFixed(2) + ')';
+      for (let i = 0; i < 14; i++)
+        g.fillRect(hx - 36 + ((i * 23) % 72), cy + 12 + ((frame * 3 + i * 17) % 40), 1, 4);
+    }
+    if (k > 0.6 && (frame >> 2) % 7 === 0) {
+      g.fillStyle = '#fff6c0'; g.fillRect(hx - 12 + ((frame * 7) % 24), cy + 10, 2, 12);
+    }
+  }
+}
+// Zeus' thunderbolt, from the top of the screen down onto the ship
+function drawBolt() {
+  if (state !== 'smash' || anim.cause !== 'zeus' || anim.t > 16) return;
+  const px = Math.round(pan.x), py = Math.round(pan.y);
+  const bx = Math.round(anim.x) - px, by = Math.round(anim.y) - py;
+  let x = bx + Math.sin(anim.seed) * 40, y = -10, i = 0;
+  g.fillStyle = anim.t % 4 < 2 ? '#ffffff' : '#fff2a0';
+  while (y < by) {
+    const ny = Math.min(by, y + 14), nx = ny >= by ? bx : x + Math.sin(anim.seed + i++ * 2.7) * 12 + (bx - x) * 0.15;
+    const steps = Math.ceil((ny - y) / 2);
+    for (let j = 0; j <= steps; j++) {
+      const q = j / steps;
+      g.fillRect(Math.round(x + (nx - x) * q) - 2, Math.round(y + (ny - y) * q), 4, 2);
+    }
+    x = nx; y = ny;
+  }
+}
+
 // two Laestrygonian giants among the bones of earlier visitors;
 // they turn to watch the ship and raise club and spear when it comes near
 function drawSkull(r, x, y) {
@@ -801,6 +983,31 @@ function drawLaest(lx, ly) {
   drawSkull(r, 18, -5); drawSkull(r, 23, -4);
 }
 
+// the Wandering Rocks: two staggered rows of stone pillars that drift together and clash
+function drawWanderingRocks() {
+  const px = Math.round(pan.x), py = Math.round(pan.y), y0 = Math.round(ROCKS_Y) - py;
+  if (y0 < -60 || y0 > H + 60 || -px > W || ROCKS_X1 - px < -20) return;
+  for (let i = 0, x = 8; x < ROCKS_X1 - 4; i++, x += 19) {
+    const ph = frame * 0.045 + i * 1.3;
+    const gap = 3 + 12 * (0.5 + 0.5 * Math.cos(ph));      // half-gap between the pair
+    const wx = Math.round(Math.sin(ph * 0.5) * 3);       // a little sideways wander
+    const sx = x - px;
+    for (const side of [-1, 1]) {
+      const cx = sx + wx * side + (side > 0 ? 5 : 0), top = Math.round(y0 + (side < 0 ? -gap - 18 : gap));
+      g.fillStyle = 'rgba(225, 240, 240, 0.55)'; g.fillRect(cx - 9, top + 15, 18, 3); // foam at the waterline
+      g.fillStyle = '#4a4842'; g.fillRect(cx - 7, top + 2, 14, 16); g.fillRect(cx - 5, top, 10, 2);
+      g.fillStyle = '#6d6a62'; g.fillRect(cx - 7, top + 2, 8, 13); g.fillRect(cx - 5, top, 6, 2);
+      g.fillStyle = '#8c897f'; g.fillRect(cx - 3, top, 4, 2); g.fillRect(cx - 7, top + 2, 2, 6);
+      g.fillStyle = '#34322e'; g.fillRect(cx - 7, top + 15, 14, 3); g.fillRect(cx + 3, top + 6, 2, 4);
+    }
+    if (gap < 5) { // spray as they grind together
+      g.fillStyle = 'rgba(235, 248, 248, 0.85)';
+      for (let k = 0; k < 8; k++)
+        g.fillRect(sx + 2 + Math.round(Math.cos(k + frame * 0.3) * 12), y0 - 2 + Math.round(Math.sin(k * 2.1 + frame * 0.2) * 7), 2, 2);
+    }
+  }
+}
+
 // three bird-bodied Sirens on a rock, wings flapping as they sing
 function drawSirens(sx, sy) {
   const r = pix(g, sx, sy);
@@ -842,7 +1049,7 @@ function drawNotes(sx, sy) {
   }
 }
 function drawStorm() {
-  if (stormFx < 0.01) return;
+  if (stormFx < 0.01) { drawFlash(); return; }
   g.fillStyle = 'rgba(12, 18, 30, ' + (0.42 * stormFx).toFixed(3) + ')';
   g.fillRect(0, 0, W, H);
   // rain slanting with the wind
@@ -856,8 +1063,16 @@ function drawStorm() {
     g.moveTo(Math.round(x), Math.round(y)); g.lineTo(Math.round(x + stormDX * 7), Math.round(y + 11));
   }
   g.stroke();
+  if (storm) { // the blackout that hides the ship's journey to Aeolia
+    const t = storm.t, k = t < STORM_DARK ? Math.min(1, t / (STORM_DARK * 0.8)) : 1 - (t - STORM_DARK) / STORM_CLEAR;
+    g.fillStyle = 'rgba(4, 6, 12, ' + (0.97 * k * k).toFixed(3) + ')';
+    g.fillRect(0, 0, W, H);
+  }
+  drawFlash();
+}
+function drawFlash() {
   if (flash > 0) { // lightning
-    g.fillStyle = 'rgba(255, 255, 255, ' + (flash / 8 * 0.6).toFixed(3) + ')';
+    g.fillStyle = 'rgba(255, 255, 255, ' + Math.min(0.6, flash / 8 * 0.6).toFixed(3) + ')';
     g.fillRect(0, 0, W, H);
   }
 }
@@ -887,6 +1102,9 @@ function draw() {
   const six = Math.round(SIRENS[0]) - px, siy = Math.round(SIRENS[1]) - py;
   drawSirens(six, siy);
   drawLaest(Math.round(LAEST[0]) - px, Math.round(LAEST[1]) - py);
+  drawWanderingRocks();
+  drawHerd(Math.round(HERD[0]) - px, Math.round(HERD[1]) - py);
+  for (const c of cic) drawCicon(c, px, py);
 
   if (state === 'sail' || state === 'home') {
     drawBoat(boat.x - px, boat.y - py, boatDir);
@@ -911,6 +1129,8 @@ function draw() {
   drawHeads(rx, ry);
   drawSplashes();
   drawThrownRock();
+  drawSpears();
+  drawBolt();
   drawNotes(six, siy);
   drawStorm();
 }
@@ -923,6 +1143,7 @@ fetch('{{ site.baseurl }}/assets/odysseus/coast.json')
   .then(rings => {
     prings = rings.map(r => r.map(([lon, lat]) => proj(lon, lat)));
     buildMask();
+    while (ROCKS_X1 < MW && !isLand(ROCKS_X1 + 2, ROCKS_Y)) ROCKS_X1 += 2;
     // the smallest ring around the giants is their island (the clipped mainland ring spans the whole map)
     const area = r => { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] - r[i][0]) * (r[j][1] + r[i][1]); return Math.abs(a); };
     laestRing = prings.filter(r => r.length > 2 && inRing(r, LAEST[0], LAEST[1]))
