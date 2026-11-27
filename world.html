@@ -303,10 +303,12 @@ fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-50m.json')
     rings = decodeTopo(topo, 'land');
     buildColl(rings);
 
-    // size canvas now that we know the navbar height
-    const top = msg.getBoundingClientRect().bottom;
+    // swap the loading message for the canvas first, so we measure where the canvas really starts
+    msg.style.display = 'none';
+    cv.style.display  = 'block';
+    const top = cv.getBoundingClientRect().top;
     cv.width  = W = window.innerWidth;
-    cv.height = H = Math.floor(window.innerHeight - top - 1);
+    cv.height = H = Math.floor(window.innerHeight - top);
     bgCv.width  = W + BGPAD * 2;
     bgCv.height = H + BGPAD * 2;
 
@@ -317,9 +319,6 @@ fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-50m.json')
     boat.mapX = MEL_X;
     boat.mapY = MEL_Y + 70; // Bass Strait (scales with MAP_SCALE)
     mx = W / 2; my = H / 2;
-
-    msg.style.display = 'none';
-    cv.style.display  = 'block';
 
     cv.addEventListener('mousemove', e => {
       const rc = cv.getBoundingClientRect();
