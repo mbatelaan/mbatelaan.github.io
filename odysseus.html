@@ -324,105 +324,138 @@ function drawIthaca(b) {
   r(-1, -3, 2, 3, DOOR);
 }
 
-/* ── sprite-stacked pirate ship ──
-   The ship is a small voxel model: voxel(x, y, z) gives the colour at model
-   coordinates (x = along the keel, bow at +x; y = across; z = layer, 0 = keel).
-   For each of SHIP_ANGLES headings we rotate every horizontal layer and stack
-   the layers 1px apart, baking the result into a small canvas at startup.
+/* ── sprite-stacked Greek galley ──
+   Odysseus' ship: a long, low, black-tarred penteconter with red-painted cheeks and an eye
+   at the bow, a bronze ram at the waterline, a stern that curls up and forward, one mast
+   with a square linen sail, and a bank of oars down each side.
+   It is a small voxel model: voxel(x, y, z, ph) gives the colour at model coordinates
+   (x = along the keel, bow at +x; y = across; z = layer, 0 = keel; ph = oar phase).
+   For each of SHIP_ANGLES headings and each oar phase we rotate every horizontal layer
+   and stack the layers 1px apart, baking the result into a small canvas at startup.
    Drawing is then a single nearest-neighbour drawImage per frame. */
 const SHIP_ANGLES = 32;  // snapped headings
 const SHIP_P      = 2;   // screen pixels per model pixel
-const SHIP_R      = 17;  // model radius (bowsprit tip ~15)
-const SHIP_Z      = 26;  // top layer
-const SHIP_WL     = 2;   // waterline layer (sits on boat position)
+const SHIP_R      = 17;  // model radius (ram tip ~15.5)
+const SHIP_Z      = 24;  // top layer
+const SHIP_WL     = 1;   // waterline layer (sits on boat position)
+const OAR_PHASES  = 4;   // stroke frames; one more, at index OAR_PHASES, is oars at rest
 
-const C_HULL_LO = '#140c04', C_HULL = '#24160a', C_STRIPE = '#881818',
-      C_DECK = '#9a7840', C_RAIL = '#6e5420', C_WOOD = '#1a1008',
-      C_PORT = '#050302', C_SAIL = '#edeadb', C_FOLD = '#ccc8b2',
-      C_FLAG = '#080808', C_BONE = '#d8d8b0';
+const C_HULL_LO = '#0c0a08', C_HULL = '#1c1814', C_STRIPE = '#a8321e', // black hull, red cheeks
+      C_DECK = '#9a7a4a', C_RAIL = '#5a4026', C_WOOD = '#3a2814', C_BRONZE = '#b0803a',
+      C_SAIL = '#efe4c4', C_FOLD = '#d4c6a0', C_BAND = '#a8562e', C_OAR = '#7a5a34',
+      C_EYE = '#f0ece0', C_PUPIL = '#101010', C_SKIN = '#c9935f', C_PENNANT = '#c03a24';
 
-// half-width of the hull at (x, layer z); -1 outside. Flares upward, pointed bow.
+// half-width of the hull at (x, layer z); -1 outside. Long and narrow, pointed bow, rounded stern.
 function hullHW(x, z) {
-  z = Math.min(z, 5);
-  const bow = 9 + z * 0.6, stern = -10 - z * 0.4;
+  const bow = 11.5 + z * 0.3, stern = -11 + (4 - z) * 0.2;
   if (x > bow + 0.5 || x < stern - 0.5) return -1;
-  const w = 2.2 + z * 0.45;
-  if (x > 1) return w * Math.sqrt(Math.max(0, 1 - ((x - 1) / (bow - 0.5)) ** 2));
-  if (x < stern + 1.5) return w * 0.85;
+  const w = 1.6 + z * 0.3;
+  if (x > 3) return w * Math.sqrt(Math.max(0, 1 - ((x - 3) / (bow - 2.5)) ** 2));
+  if (x < -7) return w * Math.sqrt(Math.max(0, 1 - ((x + 7) / (stern + 6.5)) ** 2));
   return w;
 }
 
-// a square sail hanging forward of the mast at mx, billowing towards the bow
+// the square sail, hanging from the yard and bellying forward towards the bow
 function sail(x, y, z, mx, z0, z1, hw) {
   const ay = Math.abs(y);
   if (z === z1 + 1 && ay <= hw + 1 && Math.abs(x - mx - 0.5) < 0.75) return C_WOOD; // yard
   if (z < z0 || z > z1 || ay > hw + 0.5) return 0;
   const t = ay / (hw + 0.5), h = (2 * (z - z0) / Math.max(1, z1 - z0)) - 1;
-  const bulge = 1.8 * (1 - t * t) * (1 - 0.5 * h * h);
+  const bulge = 2 * (1 - t * t) * (1 - 0.5 * h * h);
   if (x < mx + 0.5 || x > mx + 1.5 + bulge) return 0;
+  if (z === z1 || z === z0) return C_BAND;                 // painted hems
   return Math.round(y) % 3 === 0 ? C_FOLD : C_SAIL;
 }
 
-function voxel(x, y, z) {
+// the stern post: rises from the deck, sweeps aft and up, then curls forward (the aplustre)
+const STERN = new Set([[-11, 4], [-12, 5], [-12, 6], [-13, 7], [-13, 8], [-14, 9], [-14, 10],
+                       [-13, 11], [-12, 11], [-11, 10]].map(([x, z]) => x + ',' + z));
+const OAR_X = [-6.5, -4, -1.5, 1, 3.5, 6];                    // oar ports along each side
+// per phase: how far the blade is swept fore/aft, and how high it is
+const OAR_SWEEP = [1.8, 0.2, -1.6, 0.2, 0], OAR_BLADE_Z = [0, 0, 0, 2, 1.5];
+
+function voxel(x, y, z, ph) {
   const ay = Math.abs(y);
   const hw = hullHW(x, z);
   const inHull = hw >= 0 && ay <= hw + 0.5;
   const edge = inHull && (ay > hw - 0.7 || hullHW(x + 1, z) < 0 || hullHW(x - 1, z) < 0);
 
-  // hull, deck and rails
-  if (z <= 4 && inHull) {
-    if (z === 4) return C_STRIPE;
-    if ((z === 2 || z === 3) && ay > hw - 0.8 && [-7, -3, 1, 5].some(p => Math.abs(x - p) < 0.9)) return C_PORT;
+  // bronze ram at the waterline, jutting ahead of the bow
+  if (z <= 1 && x > 11 && x < 15.5 && ay < 0.8) return x > 14.5 ? '#d0a050' : C_BRONZE;
+  // hull: black, with red cheeks and a painted eye at the bow
+  if (z <= 3 && inHull) {
+    if (z >= 2 && x > 8 && ay > hw - 0.8) {
+      if (z === 3 && Math.abs(x - 10) < 0.6) return C_PUPIL;
+      if (z === 3 && Math.abs(x - 10) < 1.4) return C_EYE;
+      return C_STRIPE;
+    }
+    if (z === 3 && ay > hw - 0.8 && OAR_X.some(p => Math.abs(x - p) < 0.5)) return C_HULL_LO; // oar ports
     return z === 0 ? C_HULL_LO : C_HULL;
   }
-  if (z === 5 && inHull) return edge ? C_RAIL : C_DECK;
-  // stern castle
-  if (z >= 6 && z <= 8 && inHull && x < -8.5) return z === 8 && !edge ? C_DECK : C_RAIL;
-  if (z === 6 && edge) return C_RAIL;
-
-  // masts
-  if (Math.abs(x + 3) < 0.75 && ay < 0.75 && z >= 5 && z <= 26) return C_WOOD; // main
-  if (Math.abs(x - 5) < 0.75 && ay < 0.75 && z >= 5 && z <= 20) return C_WOOD; // fore
-  // bowsprit
-  if (x > 10.5 && x < 15.5 && ay < 0.75 && Math.abs(z - (5 + (x - 11) * 0.75)) < 0.75) return C_WOOD;
-
-  // sails: main topsail, main course, fore topsail, fore course
-  const s = sail(x, y, z, -3, 19, 22, 3) || sail(x, y, z, -3, 10, 17, 5)
-         || sail(x, y, z,  5, 16, 18, 3) || sail(x, y, z,  5,  9, 14, 4);
+  // gunwale, deck and rowers' benches
+  if (z === 4 && inHull) {
+    if (edge) return C_HULL;
+    return OAR_X.some(p => Math.abs(x - p) < 0.5) ? C_RAIL : C_DECK;
+  }
+  // the rowers: a head at each bench, both sides
+  if (z === 5 && Math.abs(ay - 0.9) < 0.6 && OAR_X.some(p => Math.abs(x - p - 0.5) < 0.5)) return C_SKIN;
+  // the bow stem, rising a little above the gunwale
+  if (ay < 0.75 && z >= 4 && z <= 6 && Math.abs(x - (11.5 + (z - 4) * 0.4)) < 0.7) return C_HULL;
+  // the stern post and its curl
+  if (ay < 0.75 && STERN.has(Math.round(x) + ',' + z)) return z >= 9 ? C_STRIPE : C_HULL;
+  // steering oars, one each side of the stern
+  if (ay > 1.6 && ay < 3.6 && z <= 4) {
+    const t = (ay - 1.6) / 2, sx = -9.5 - t * 1.5, sz = 4 - t * 4;
+    if (Math.abs(x - sx) < 0.6 && Math.abs(z - sz) < 0.8) return t > 0.6 ? C_RAIL : C_WOOD;
+  }
+  // oars: from the ports out and down to the water, swept by the stroke
+  if (ay > hw + 0.3 && ay < 8 && z <= 3) {
+    const t = (ay - 2.4) / 5.4;
+    if (t >= 0) {
+      const oz = 3 - (3 - OAR_BLADE_Z[ph]) * t;
+      if (Math.abs(z - oz) < 0.7) {
+        const sw = OAR_SWEEP[ph] * t;
+        if (OAR_X.some(p => Math.abs(x - p - sw) < 0.55)) return t > 0.75 ? '#a88a5a' : C_OAR;
+      }
+    }
+  }
+  // mast, sail and pennant
+  if (Math.abs(x) < 0.75 && ay < 0.75 && z >= 4 && z <= 22) return C_WOOD;
+  const s = sail(x, y, z, 0, 9, 19, 6);
   if (s) return s;
-  // jib (triangle from fore mast down to the bowsprit)
-  if (ay < 0.75 && x > 7.5 && x < 14 && z >= 7 + (x - 6) * 0.4 && z <= 19 - (x - 6) * 1.2) return C_SAIL;
-  // Jolly Roger (streams forward: the wind comes from astern)
-  if (ay < 0.75 && x > -2.5 && x < 2.5 && z >= 23 && z <= 25)
-    return z === 24 && (Math.abs(x + 1) < 0.5 || Math.abs(x - 1) < 0.5) ? C_BONE : C_FLAG;
+  if (ay < 0.75 && z === 22 && x > 0.5 && x < 3.5) return C_PENNANT; // streaming forward with the wind
   return 0;
 }
 
 const shipFrames = (function bakeShip() {
   const S = 2 * SHIP_R + 1, rgb = {};
   const toRGB = c => rgb[c] || (rgb[c] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
-  const frames = [];
-  for (let k = 0; k < SHIP_ANGLES; k++) {
-    const th = k / SHIP_ANGLES * 2 * Math.PI, c = Math.cos(th), s = Math.sin(th);
-    const cc = document.createElement('canvas');
-    cc.width = S; cc.height = S + SHIP_Z;
-    const cg = cc.getContext('2d');
-    const img = cg.createImageData(cc.width, cc.height), d = img.data;
-    // lower layers first; each layer drawn 1px higher, painting over the one below
-    for (let z = 0; z <= SHIP_Z; z++)
-      for (let v = -SHIP_R; v <= SHIP_R; v++)
-        for (let u = -SHIP_R; u <= SHIP_R; u++) {
-          // inverse-rotate screen offset (u, v) into model space
-          const col = voxel(u * c + v * s, -u * s + v * c, z);
-          if (!col) continue;
-          const [r, gr, b] = toRGB(col);
-          const o = ((v + SHIP_R + SHIP_Z - z) * cc.width + (u + SHIP_R)) * 4;
-          d[o] = r; d[o + 1] = gr; d[o + 2] = b; d[o + 3] = 255;
-        }
-    cg.putImageData(img, 0, 0);
-    frames.push(cc);
+  const phases = [];
+  for (let ph = 0; ph <= OAR_PHASES; ph++) {
+    const frames = [];
+    for (let k = 0; k < SHIP_ANGLES; k++) {
+      const th = k / SHIP_ANGLES * 2 * Math.PI, c = Math.cos(th), s = Math.sin(th);
+      const cc = document.createElement('canvas');
+      cc.width = S; cc.height = S + SHIP_Z;
+      const cg = cc.getContext('2d');
+      const img = cg.createImageData(cc.width, cc.height), d = img.data;
+      // lower layers first; each layer drawn 1px higher, painting over the one below
+      for (let z = 0; z <= SHIP_Z; z++)
+        for (let v = -SHIP_R; v <= SHIP_R; v++)
+          for (let u = -SHIP_R; u <= SHIP_R; u++) {
+            // inverse-rotate screen offset (u, v) into model space
+            const col = voxel(u * c + v * s, -u * s + v * c, z, ph);
+            if (!col) continue;
+            const [r, gr, b] = toRGB(col);
+            const o = ((v + SHIP_R + SHIP_Z - z) * cc.width + (u + SHIP_R)) * 4;
+            d[o] = r; d[o + 1] = gr; d[o + 2] = b; d[o + 3] = 255;
+          }
+      cg.putImageData(img, 0, 0);
+      frames.push(cc);
+    }
+    phases.push(frames);
   }
-  return frames;
+  return phases;
 }());
 
 // the ship, or the pig the crew has become
@@ -450,7 +483,10 @@ function drawPig(sx, sy, dir, scale, alpha) {
 }
 function drawBoat(sx, sy, dir, scale, alpha) {
   scale = scale === undefined ? 1 : scale;
-  const f = shipFrames[dir], P = SHIP_P * scale;
+  // the oars pull while the ship is under way, and rest when it isn't
+  const rowing = state === 'sail' && !held && (Math.abs(boatVX) + Math.abs(boatVY) > 0.3);
+  const ph = rowing ? (frame >> 3) % OAR_PHASES : OAR_PHASES;
+  const f = shipFrames[ph][dir], P = SHIP_P * scale;
   g.save();
   g.globalAlpha = alpha === undefined ? 1 : alpha;
   g.imageSmoothingEnabled = false;
