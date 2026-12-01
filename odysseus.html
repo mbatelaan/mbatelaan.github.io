@@ -496,7 +496,7 @@ function drawBoat(sx, sy, dir, scale, alpha) {
 }
 
 /* ── state ── */
-let W = 0, H = 0, EDGE = 320;
+let W = 0, H = 0, EDGE_X = 320, EDGE_Y = 320;
 const pan = { x: 0, y: 0 };
 let mx = 0, my = 0, boosted = false;
 const boat = { x: 0, y: 0 };
@@ -815,12 +815,12 @@ function update() {
       pan.x += (tx - pan.x) * 0.05; pan.y += (ty - pan.y) * 0.05;
     } else {
       // edge-scroll camera: starts panning once the ship leaves the middle of the screen
-      const panSpd = spd * 3.5; // fast enough that a sailing ship settles ~a third in from the edge
+      const panSpd = spd * 6.0; // fast enough that a sailing ship settles ~40% in from the edge
       const ex = boat.x - pan.x, ey = boat.y - pan.y;
-      if (ex < EDGE)     pan.x -= panSpd * (1 - ex / EDGE);
-      if (ex > W - EDGE) pan.x += panSpd * (1 - (W - ex) / EDGE);
-      if (ey < EDGE)     pan.y -= panSpd * (1 - ey / EDGE);
-      if (ey > H - EDGE) pan.y += panSpd * (1 - (H - ey) / EDGE);
+      if (ex < EDGE_X)     pan.x -= panSpd * (1 - ex / EDGE_X);
+      if (ex > W - EDGE_X) pan.x += panSpd * (1 - (W - ex) / EDGE_X);
+      if (ey < EDGE_Y)     pan.y -= panSpd * (1 - ey / EDGE_Y);
+      if (ey > H - EDGE_Y) pan.y += panSpd * (1 - (H - ey) / EDGE_Y);
     }
     clampCam();
   } else {
@@ -1464,7 +1464,7 @@ fetch('{{ site.baseurl }}/assets/odysseus/coast.json')
     const top = cv.getBoundingClientRect().top;
     cv.width  = W = window.innerWidth;
     cv.height = H = Math.floor(window.innerHeight - top);
-    EDGE = Math.min(600, W * 0.48, H * 0.48);
+    EDGE_X = W * 0.48; EDGE_Y = H * 0.48;
     reset();
 
     const setPointer = (x, y) => {
